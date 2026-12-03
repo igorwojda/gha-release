@@ -1,0 +1,40 @@
+name: Check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: patch
+        uses: ./next-version
+
+      - id: major
+        uses: ./next-version
+        with:
+          bump: major
+
+      - name: Check outputs
+        env:
+          PATCH_TAG: ${{ steps.patch.outputs.tag }}
+          PATCH_VERSION: ${{ steps.patch.outputs.version }}
+          MAJOR_TAG: ${{ steps.major.outputs.tag }}
+          PREVIOUS: ${{ steps.major.outputs.previous-tag }}
+        run: |
+          set -euo pipefail
+          echo "patch: $PATCH_TAG, major: $MAJOR_TAG, previous: ${PREVIOUS:-none}"
+          [[ "$PATCH_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [ "$PATCH_TAG" = "v$PATCH_VERSION" ]
+          if [ -z "$PREVIOUS" ]; then
+            [ "$PATCH_TAG" = v1.0.0 ] && [ "$MAJOR_TAG" = v1.0.0 ]
+          else
+            [[ "$MAJOR_TAG" =~ ^v[0-9]+\.0\.0$ ]]
+          fi
+          echo "Outputs OK"
