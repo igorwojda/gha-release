@@ -1,0 +1,116 @@
+name: Publish release
+description: >
+  Creates a GitHub release (and its tag) at a commit, with optional assets and
+  notes. Can also point the major tag (for example `v1`) at the same commit, as
+  GitHub Actions repositories need. Needs `contents: write`.
+
+inputs:
+  tag:
+    description: Release tag to create, for example `v1.4.0`.
+    required: true
+  target:
+    description: Commit SHA the tag points to.
+    default: ${{ github.sha }}
+  draft:
+    description: "`true` creates an unpublished draft (no tag until published)."
+    default: "false"
+  notes:
+    description: Release notes in Markdown. Empty generates them from commits.
+    default: ""
+  files:
+    description: >
+      Assets to upload, one path or shell glob per line. A line that matches
+      no file fails the step.
+    default: ""
+  move-major-tag:
+    description: >
+      `true` creates or moves the major tag (`v1` for `v1.4.0`) to `target`.
+      Skipped for drafts.
+    default: "false"
+  token:
+    description: "Token with `contents: write` on the repository."
+    default: ${{ github.token }}
+
+outputs:
+  url:
+    description: Release page URL.
+    value: ${{ steps.release.outputs.url }}
+  major-tag:
+    description: Major tag that was moved, for example `v1`. Empty when not moved.
+    value: ${{ steps.major.outputs.major-tag }}
+
+runs:
+  using: composite
+  steps:
+    - name: Create release
+      id: release
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        TARGET: ${{ inputs.target }}
+        DRAFT: ${{ inputs.draft }}
+        NOTES: ${{ inputs.notes }}
+        FILES: ${{ inputs.files }}
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+
+        assets=()
+        while IFS= read -r pattern; do
+          pattern="${pattern#"${pattern%%[![:space:]]*}"}"
+          pattern="${pattern%"${pattern##*[![:space:]]}"}"
+          [ -z "$pattern" ] && continue
+          # Unquoted on purpose: expands the glob. Empty IFS keeps spaces in paths.
+          IFS=
+          # shellcheck disable=SC2206
+          matches=($pattern)
+          IFS=$' \t\n'
+          if [ ${#matches[@]} -eq 0 ] || [ ! -f "${matches[0]}" ]; then
+            echo "::error::No file matches '$pattern'"
+            exit 1
+          fi
+          assets+=("${matches[@]}")
+        done <<< "$FILES"
+
+        args=(--target "$TARGET" --title "$TAG")
+        [ "$DRAFT" = "true" ] && args+=(--draft)
+        if [ -n "$NOTES" ]; then
+          notes_file=$(mktemp)
+          printf '%s\n' "$NOTES" > "$notes_file"
+          args+=(--notes-file "$notes_file")
+        else
+          args+=(--generate-notes)
+        fi
+
+        url=$(gh release create "$TAG" ${assets[@]+"${assets[@]}"} "${args[@]}")
+        echo "url=$url" >> "$GITHUB_OUTPUT"
+        echo "Released [$TAG]($url) at \`$TARGET\`" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Move major tag
+      id: major
+      if: inputs.move-major-tag == 'true' && inputs.draft != 'true'
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        TARGET: ${{ inputs.target }}
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+
+        major_tag="${TAG%%.*}"
+        if [ "$major_tag" = "$TAG" ]; then
+          echo "::error::Cannot find a major tag in '$TAG'"
+          exit 1
+        fi
+
+        if gh api "repos/$GH_REPO/git/ref/tags/$major_tag" > /dev/null 2>&1; then
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$major_tag" -f sha="$TARGET" -F force=true > /dev/null
+        else
+          gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$major_tag" -f sha="$TARGET" > /dev/null
+        fi
+
+        echo "major-tag=$major_tag" >> "$GITHUB_OUTPUT"
+        echo "Moved $major_tag to \`$TARGET\`" >> "$GITHUB_STEP_SUMMARY"

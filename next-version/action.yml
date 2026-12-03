@@ -1,0 +1,85 @@
+name: Next release version
+description: >
+  Finds the latest `vX.Y.Z` tag, bumps it and outputs the next version. The
+  first release is `initial-version`. Fails when a release or tag for the next
+  version already exists (a draft release counts). Needs no checkout.
+
+inputs:
+  bump:
+    description: "Version part to increase: `patch`, `minor` or `major`."
+    default: patch
+  initial-version:
+    description: Version used when the repository has no `vX.Y.Z` tag yet.
+    default: 1.0.0
+  token:
+    description: Token with read access to the repository's tags and releases.
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: Next version without the `v` prefix, for example `1.4.0`.
+    value: ${{ steps.next.outputs.version }}
+  tag:
+    description: Next tag, for example `v1.4.0`.
+    value: ${{ steps.next.outputs.tag }}
+  previous-tag:
+    description: Latest `vX.Y.Z` tag before this release. Empty for the first release.
+    value: ${{ steps.next.outputs.previous-tag }}
+
+runs:
+  using: composite
+  steps:
+    - name: Compute next version
+      id: next
+      shell: bash
+      env:
+        BUMP: ${{ inputs.bump }}
+        INITIAL_VERSION: ${{ inputs.initial-version }}
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+
+        semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+        case "$BUMP" in
+          patch|minor|major) ;;
+          *) echo "::error::bump must be patch, minor or major, got '$BUMP'"; exit 1 ;;
+        esac
+
+        latest=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref' \
+          | sed 's|^refs/tags/||' \
+          | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+          | sort -V | tail -n1 || true)
+
+        if [ -z "$latest" ]; then
+          if ! [[ "$INITIAL_VERSION" =~ $semver ]]; then
+            echo "::error::initial-version must look like 1.0.0, got '$INITIAL_VERSION'"
+            exit 1
+          fi
+          version=$INITIAL_VERSION
+          echo "No vX.Y.Z tag yet: releasing $version"
+        else
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          case "$BUMP" in
+            major) version="$((major + 1)).0.0" ;;
+            minor) version="$major.$((minor + 1)).0" ;;
+            patch) version="$major.$minor.$((patch + 1))" ;;
+          esac
+          echo "Latest tag: $latest, next version: $version ($BUMP)"
+        fi
+        tag="v$version"
+
+        if gh api "repos/$GH_REPO/git/ref/tags/$tag" > /dev/null 2>&1; then
+          echo "::error::Tag $tag already exists"
+          exit 1
+        fi
+        if gh release view "$tag" > /dev/null 2>&1; then
+          echo "::error::Release $tag already exists (a draft counts): delete it or pick another bump"
+          exit 1
+        fi
+
+        {
+          echo "version=$version"
+          echo "tag=$tag"
+          echo "previous-tag=$latest"
+        } >> "$GITHUB_OUTPUT"
