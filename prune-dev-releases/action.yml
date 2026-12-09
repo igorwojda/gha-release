@@ -36,20 +36,21 @@ runs:
         fi
 
         # Newest first. sort -V orders X.Y.Z-dev.N by semver: every tag has the same shape.
-        mapfile -t tags < <(gh release list --limit 1000 --json tagName,isPrerelease \
+        # No arrays or mapfile: macOS runners run this with bash 3.2.
+        tags=$(gh release list --limit 1000 --json tagName,isPrerelease \
           --jq '.[] | select(.isPrerelease) | .tagName' \
           | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$' \
           | sort -V -r || true)
 
-        echo "Found ${#tags[@]} dev releases, keeping $KEEP"
-        deleted=()
-        for tag in "${tags[@]:$KEEP}"; do
+        echo "Found $(grep -c . <<< "$tags" || true) dev releases, keeping $KEEP"
+        deleted=""
+        for tag in $(tail -n +"$((KEEP + 1))" <<< "$tags"); do
           gh release delete "$tag" --cleanup-tag --yes
           echo "Deleted $tag"
-          deleted+=("$tag")
+          deleted="${deleted:+$deleted }$tag"
         done
 
-        echo "deleted=${deleted[*]}" >> "$GITHUB_OUTPUT"
-        if [ ${#deleted[@]} -gt 0 ]; then
-          echo "Deleted dev releases: ${deleted[*]}" >> "$GITHUB_STEP_SUMMARY"
+        echo "deleted=$deleted" >> "$GITHUB_OUTPUT"
+        if [ -n "$deleted" ]; then
+          echo "Deleted dev releases: $deleted" >> "$GITHUB_STEP_SUMMARY"
         fi
