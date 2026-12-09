@@ -14,6 +14,11 @@ inputs:
   draft:
     description: "`true` creates an unpublished draft (no tag until published)."
     default: "false"
+  prerelease:
+    description: >
+      `true` marks the release as a pre-release and never as latest, so
+      `releases/latest` keeps pointing at the last stable release.
+    default: "false"
   notes:
     description: Release notes in Markdown. Empty generates them from commits.
     default: ""
@@ -25,7 +30,7 @@ inputs:
   move-major-tag:
     description: >
       `true` creates or moves the major tag (`v1` for `v1.4.0`) to `target`.
-      Skipped for drafts.
+      Skipped for drafts and pre-releases.
     default: "false"
   token:
     description: "Token with `contents: write` on the repository."
@@ -49,6 +54,7 @@ runs:
         TAG: ${{ inputs.tag }}
         TARGET: ${{ inputs.target }}
         DRAFT: ${{ inputs.draft }}
+        PRERELEASE: ${{ inputs.prerelease }}
         NOTES: ${{ inputs.notes }}
         FILES: ${{ inputs.files }}
         GH_TOKEN: ${{ inputs.token }}
@@ -76,6 +82,7 @@ runs:
 
         args=(--target "$TARGET" --title "$TAG")
         [ "$DRAFT" = "true" ] && args+=(--draft)
+        [ "$PRERELEASE" = "true" ] && args+=(--prerelease --latest=false)
         if [ -n "$NOTES" ]; then
           notes_file=$(mktemp)
           printf '%s\n' "$NOTES" > "$notes_file"
@@ -90,7 +97,7 @@ runs:
 
     - name: Move major tag
       id: major
-      if: inputs.move-major-tag == 'true' && inputs.draft != 'true'
+      if: inputs.move-major-tag == 'true' && inputs.draft != 'true' && inputs.prerelease != 'true'
       shell: bash
       env:
         TAG: ${{ inputs.tag }}

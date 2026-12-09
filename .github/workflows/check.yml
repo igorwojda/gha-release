@@ -21,12 +21,30 @@ jobs:
         with:
           bump: major
 
+      - id: dev
+        uses: ./dev-version
+
+      - id: dev-build-id
+        uses: ./dev-version
+        with:
+          build-id: abc1234
+
+      - uses: ./prune-dev-releases
+        with:
+          keep: "1000"
+
       - name: Check outputs
         env:
           PATCH_TAG: ${{ steps.patch.outputs.tag }}
           PATCH_VERSION: ${{ steps.patch.outputs.version }}
           MAJOR_TAG: ${{ steps.major.outputs.tag }}
           PREVIOUS: ${{ steps.major.outputs.previous-tag }}
+          DEV_VERSION: ${{ steps.dev.outputs.version }}
+          DEV_TAG: ${{ steps.dev.outputs.tag }}
+          DEV_FULL: ${{ steps.dev.outputs.full-version }}
+          DEV_BASE: ${{ steps.dev.outputs.base-tag }}
+          DEV_EXISTS: ${{ steps.dev.outputs.exists }}
+          DEV_BUILD_ID_FULL: ${{ steps.dev-build-id.outputs.full-version }}
         run: |
           set -euo pipefail
           echo "patch: $PATCH_TAG, major: $MAJOR_TAG, previous: ${PREVIOUS:-none}"
@@ -36,5 +54,15 @@ jobs:
             [ "$PATCH_TAG" = v1.0.0 ] && [ "$MAJOR_TAG" = v1.0.0 ]
           else
             [[ "$MAJOR_TAG" =~ ^v[0-9]+\.0\.0$ ]]
+          fi
+          echo "dev: $DEV_FULL ($DEV_TAG, base ${DEV_BASE:-none}, exists $DEV_EXISTS)"
+          [[ "$DEV_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]
+          [ "$DEV_TAG" = "v$DEV_VERSION" ]
+          [ "$DEV_FULL" = "$DEV_VERSION+${GITHUB_SHA:0:7}" ]
+          [ "$DEV_BUILD_ID_FULL" = "$DEV_VERSION+abc1234" ]
+          [ "$DEV_BASE" = "$PREVIOUS" ]
+          [ "$DEV_EXISTS" = false ]
+          if [ -n "$DEV_BASE" ]; then
+            [ "${DEV_VERSION%%-*}" = "$PATCH_VERSION" ]
           fi
           echo "Outputs OK"
