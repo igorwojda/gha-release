@@ -1,0 +1,106 @@
+name: Dev release version
+description: >
+  Computes a dev pre-release version for a commit: `X.Y.(Z+1)-dev.N`, where
+  `vX.Y.Z` is the latest stable tag and `N` the number of commits from it to
+  the commit. Without a stable tag: `0.0.0-dev.<run number>`. Fails when the
+  tag already exists at another commit; outputs `exists=true` when it exists at
+  the same commit (a re-run), so callers can skip publishing. Needs no checkout.
+
+inputs:
+  sha:
+    description: Commit the dev release is built from.
+    default: ${{ github.sha }}
+  build-id:
+    description: >
+      Build metadata after `+` in `full-version`. Empty uses the first 7
+      characters of `sha`.
+    default: ""
+  token:
+    description: Token with read access to the repository's tags, commits and releases.
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: Dev version without the `v` prefix, for example `1.2.1-dev.5`.
+    value: ${{ steps.dev.outputs.version }}
+  tag:
+    description: Dev tag, for example `v1.2.1-dev.5`.
+    value: ${{ steps.dev.outputs.tag }}
+  full-version:
+    description: Version with build metadata, for example `1.2.1-dev.5+3f9c2a1`.
+    value: ${{ steps.dev.outputs.full-version }}
+  base-tag:
+    description: Latest stable `vX.Y.Z` tag the version is based on. Empty when there is none.
+    value: ${{ steps.dev.outputs.base-tag }}
+  exists:
+    description: "`true` when `tag` already exists at `sha` (a re-run). Callers skip publishing."
+    value: ${{ steps.dev.outputs.exists }}
+
+runs:
+  using: composite
+  steps:
+    - name: Compute dev version
+      id: dev
+      shell: bash
+      env:
+        SHA: ${{ inputs.sha }}
+        BUILD_ID: ${{ inputs.build-id }}
+        RUN_NUMBER: ${{ github.run_number }}
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+
+        if ! [[ "$SHA" =~ ^[0-9a-f]{7,40}$ ]]; then
+          echo "::error::sha must be a commit SHA, got '$SHA'"
+          exit 1
+        fi
+        # Resolve a short SHA to the full one, so the re-run check compares like with like.
+        sha=$(gh api "repos/$GH_REPO/commits/$SHA" --jq .sha)
+        build_id=${BUILD_ID:-${sha:0:7}}
+        if ! [[ "$build_id" =~ ^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$ ]]; then
+          echo "::error::build-id must be semver build metadata ([0-9A-Za-z-] parts joined by dots), got '$build_id'"
+          exit 1
+        fi
+
+        base_tag=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref' \
+          | sed 's|^refs/tags/||' \
+          | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+          | sort -V | tail -n1 || true)
+
+        if [ -z "$base_tag" ]; then
+          version="0.0.0-dev.$RUN_NUMBER"
+          echo "No vX.Y.Z tag yet: dev version $version (run number)"
+        else
+          IFS=. read -r major minor patch <<< "${base_tag#v}"
+          count=$(gh api "repos/$GH_REPO/compare/$base_tag...$sha" --jq .ahead_by)
+          version="$major.$minor.$((patch + 1))-dev.$count"
+          echo "Base tag: $base_tag, $count commits to ${sha:0:7}: dev version $version"
+        fi
+        tag="v$version"
+
+        exists=false
+        if gh api "repos/$GH_REPO/git/ref/tags/$tag" > /dev/null 2>&1; then
+          tag_sha=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
+          if [ "$tag_sha" != "$sha" ]; then
+            echo "::error::Tag $tag already exists at $tag_sha, not at $sha"
+            exit 1
+          fi
+          if ! gh release view "$tag" > /dev/null 2>&1; then
+            echo "::error::Tag $tag exists at $sha but has no release: delete the tag and re-run"
+            exit 1
+          fi
+          exists=true
+          echo "::notice::Dev release $tag already exists at ${sha:0:7}: nothing to publish"
+        elif gh release view "$tag" > /dev/null 2>&1; then
+          echo "::error::Release $tag already exists without a tag (a draft): delete it and re-run"
+          exit 1
+        fi
+
+        {
+          echo "version=$version"
+          echo "tag=$tag"
+          echo "full-version=$version+$build_id"
+          echo "base-tag=$base_tag"
+          echo "exists=$exists"
+        } >> "$GITHUB_OUTPUT"
