@@ -106,26 +106,32 @@ jobs:
   build:
     needs: version
     if: needs.version.outputs.exists != 'true'
-    uses: ./.github/workflows/build.yml
-    with:
-      version: ${{ needs.version.outputs.full-version }} # 1.2.1-dev.5+3f9c2a1
-
-  release:
-    needs: [version, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
+      - run: ./build.sh "${{ needs.version.outputs.full-version }}" # 1.2.1-dev.5+3f9c2a1
+      # Publish from the job that built the asset: no artifact upload and
+      # download between jobs, one transfer per dev release.
       - uses: igorwojda/gha-release/publish@v1
         with:
           tag: ${{ needs.version.outputs.tag }} # v1.2.1-dev.5
           prerelease: true
           files: dist/*.zip
+
+  prune:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
       - uses: igorwojda/gha-release/prune-dev-releases@v1
         with:
           keep: 10
 ```
+
+When the build lives in a reusable workflow, give it a `release-tag` input and run `publish` as its last step when the input is set (Voice Maestro and Runner Forge `build-app.yml`); the calling job sets `permissions: contents: write`.
 
 ## Inputs and outputs
 
