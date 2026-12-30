@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import time
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -52,7 +54,25 @@ def promote(tag, sha, mode, ref, event):
     if main != sha:
         api("statuses/" + sha, "POST", state="success", context="Stable publication",
             description="Published " + tag)
-        api("git/refs/heads/main", "PATCH", sha=sha, force=False)
+        # The rules engine can briefly see a pending status after a successful POST.
+        # Retry only validation errors, never bypass protection or overwrite a newer tip.
+        for delay in (0, 3, 6, 12):
+            if delay:
+                time.sleep(delay)
+                current = api("git/ref/heads/main")["object"]["sha"]
+                if current == sha:
+                    break
+                require(current == main, "Another publication moved main")
+                require(api("commits/refs/tags/" + tag)["sha"] == sha, "Tag changed during promotion")
+                if mode == "release":
+                    require(api("releases/latest")["tag_name"] == tag, "Release superseded")
+            try:
+                api("git/refs/heads/main", "PATCH", sha=sha, force=False)
+                break
+            except HTTPError as error:
+                if error.code != 422 or delay == 12:
+                    raise
+                print("Waiting for GitHub to apply the publication status", flush=True)
     require(api("git/ref/heads/main")["object"]["sha"] == sha, "Promotion not confirmed")
     print(f"Verified main at {tag} ({sha})")
 

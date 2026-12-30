@@ -1,5 +1,6 @@
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from promote import promote
 
 SHA, OLD = "a" * 40, "b" * 40
@@ -53,3 +54,34 @@ class PromotionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             promote(TAG, SHA, "manual", "refs/heads/dev", "workflow_dispatch")
         self.assertFalse(self.posts)
+
+    @patch("promote.time.sleep")
+    def test_status_delay(self, sleep):
+        attempts = 0
+
+        def delayed(path, method="GET", **body):
+            nonlocal attempts
+            if method == "PATCH":
+                attempts += 1
+                if attempts < 3:
+                    raise HTTPError(path, 422, "Required check expected", {}, None)
+            return self.api(path, method, **body)
+
+        with patch("promote.api", delayed):
+            promote(TAG, SHA, "release", "refs/heads/dev", "push")
+        self.assertEqual(self.main, SHA)
+        self.assertEqual(attempts, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch("promote.time.sleep")
+    def test_concurrent_publication(self, sleep):
+        def changed(path, method="GET", **body):
+            if method == "PATCH":
+                self.main = "c" * 40
+                raise HTTPError(path, 422, "Validation failed", {}, None)
+            return self.api(path, method, **body)
+
+        with patch("promote.api", changed), self.assertRaisesRegex(ValueError, "Another publication"):
+            promote(TAG, SHA, "release", "refs/heads/dev", "push")
+        self.assertEqual(sleep.call_count, 1)
+        self.assertEqual(self.main, "c" * 40)
