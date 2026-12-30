@@ -13,6 +13,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Test release promotion
+        run: python3 -B -m unittest discover -s promote
+
       - id: patch
         uses: ./next-version
 

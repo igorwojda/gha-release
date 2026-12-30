@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [dev]
 
 concurrency:
   group: release
@@ -10,6 +10,7 @@ concurrency:
 
 permissions:
   contents: write
+  statuses: write
 
 jobs:
   release:
@@ -25,3 +26,7 @@ jobs:
         with:
           tag: ${{ steps.version.outputs.tag }}
           move-major-tag: true
+
+      - uses: ./promote
+        with:
+          tag: ${{ steps.version.outputs.tag }}

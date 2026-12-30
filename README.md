@@ -8,18 +8,20 @@ Reusable GitHub Actions for computing the next semantic version and publishing a
 | [`publish`](publish/action.yml) | Creates the release and tag at a commit, uploads assets, optionally moves the major tag (`v1`) or marks it a pre-release. |
 | [`dev-version`](dev-version/action.yml) | Computes a dev pre-release version `X.Y.(Z+1)-dev.N` from the latest stable tag and the commit count since it. Says when the release already exists for the commit. |
 | [`prune-dev-releases`](prune-dev-releases/action.yml) | Keeps the newest dev pre-releases and deletes older ones with their tags. |
+| [`promote`](promote/action.yml) | Verifies the published tag, records the required status and fast-forwards `main`. |
 
 They are separate so build or test jobs can run between computing the version and publishing.
 
-## Release on every merge to main
+## Release on every merge to dev
 
 ```yaml
 on:
   push:
-    branches: [main]
+    branches: [dev]
 
 permissions:
   contents: write
+  statuses: write
 
 jobs:
   release:
@@ -31,7 +33,23 @@ jobs:
         with:
           tag: ${{ steps.version.outputs.tag }}
           move-major-tag: true # for GitHub Actions repos
+      - uses: igorwojda/gha-release/promote@v1
+        with:
+          tag: ${{ steps.version.outputs.tag }}
 ```
+
+Use `dev` as the default branch. Protect `main` against deletion, force pushes and
+updates without the **Stable publication** status from GitHub Actions. Run
+`promote` after publication succeeds. The action verifies the latest stable
+GitHub release and the exact tag commit. Publishing a draft later with an App
+or the GitHub UI needs a separate `release: published` handler. A release
+created with the workflow token needs the explicit step above.
+
+For repositories without a publisher, use `mode: manual` from a manual workflow
+on `dev` with a new stable version. After a successful deployment, use
+`mode: published` with `published-${{ github.sha }}`. Both modes create an
+immutable tag. Use `mode: tagged` only after verifying an external publication
+with an existing tag. Retry failed promotion with the same tag and commit.
 
 ## Manual release with a build in between
 
@@ -67,6 +85,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      statuses: write
     steps:
       - uses: actions/download-artifact@v8
       - uses: igorwojda/gha-release/publish@v1
@@ -77,16 +96,20 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/*.sha256
+      - if: ${{ !inputs.draft }}
+        uses: igorwojda/gha-release/promote@v1
+        with:
+          tag: ${{ needs.version.outputs.tag }}
 ```
 
 ## Dev release on every merge
 
-Each merge to `main` publishes a pre-release `vX.Y.(Z+1)-dev.N`: `vX.Y.Z` is the latest stable tag and `N` the number of commits since it, so dev releases sort in semver (`1.2.1-dev.5 < 1.2.1-dev.12 < 1.2.1`). They are never marked latest, so `releases/latest` stays on the last stable release. A repo without a stable tag gets `0.0.0-dev.<run number>`.
+Each merge to `dev` publishes a pre-release `vX.Y.(Z+1)-dev.N`: `vX.Y.Z` is the latest stable tag and `N` the number of commits since it, so dev releases sort in semver (`1.2.1-dev.5 < 1.2.1-dev.12 < 1.2.1`). They are never marked latest, so `releases/latest` stays on the last stable release. A repo without a stable tag gets `0.0.0-dev.<run number>`.
 
 ```yaml
 on:
   push:
-    branches: [main]
+    branches: [dev]
 
 concurrency:
   group: dev-release
