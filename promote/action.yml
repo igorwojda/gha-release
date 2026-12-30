@@ -1,0 +1,26 @@
+name: Promote stable publication
+description: Verify the publication, record its status and fast-forward main to its exact commit.
+inputs:
+  tag:
+    description: Stable version or publication identifier
+    required: true
+  mode:
+    description: release (latest GitHub release), manual (new stable tag), published (successful deployment), or tagged (verified external publication)
+    default: release
+  target:
+    description: Published commit
+    default: ${{ github.sha }}
+  token:
+    description: Repository token with contents and statuses write access
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - name: Verify published commit and promote it
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+        TAG: ${{ inputs.tag }}
+        TARGET: ${{ inputs.target }}
+        MODE: ${{ inputs.mode }}
+      run: python3 "$GITHUB_ACTION_PATH/promote.py"
